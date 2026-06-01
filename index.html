@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>McQueen: Real Challenge</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { background: #000; color: #fff; font-family: 'Arial Black', sans-serif; display: flex; align-items: center; justify-content: center; height: 100vh; overflow: hidden; }
+        #game-container { position: relative; border: 4px solid #444; background: #222; width: 400px; height: 600px; }
+        canvas { display: block; width: 100%; height: 100%; }
+        #ui { position: absolute; top: 15px; left: 15px; z-index: 50; color: #f1c40f; text-shadow: 2px 2px #000; pointer-events: none; }
+        #menu, #game-over, #countdown-overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; text-align: center; }
+        #menu { background: rgba(0,0,0,0.9); }
+        #countdown-overlay { background: rgba(0,0,0,0.8); z-index: 150; }
+        #game-over { background: rgba(150, 0, 0, 0.9); z-index: 200; }
+        .hidden { display: none !important; }
+        h1 { color: #ff0000; font-size: 50px; font-style: italic; -webkit-text-stroke: 1px #fff; }
+        #count-text { font-size: 150px; color: #f1c40f; }
+        button { padding: 15px 45px; font-size: 24px; cursor: pointer; background: #ff0000; color: white; border: 3px solid #fff; border-radius: 50px; font-weight: bold; box-shadow: 0 5px 0 #900; }
+        button:active { transform: translateY(4px); box-shadow: none; }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="ui">
+            <div style="font-size: 20px;">LV <span id="lv">1</span> / 5</div>
+            <div>SCORE: <span id="sc">0</span></div>
+        </div>
+        <canvas id="g" width="400" height="600"></canvas>
+
+        <div id="countdown-overlay" class="hidden">
+            <h2 id="lv-name" style="color: #fff; margin-bottom: 10px;">READY?</h2>
+            <div id="count-text">3</div>
+        </div>
+
+        <div id="menu">
+            <h1>KA-CHOW!</h1>
+            <p id="loading-msg" style="margin-bottom: 30px; color: #f1c40f;">圖片載入中...</p>
+            <button id="start-btn" class="hidden">開始比賽</button>
+        </div>
+
+        <div id="game-over" class="hidden">
+            <h1 id="end-title">CRASH!</h1>
+            <p id="final-stats" style="margin-bottom: 20px; font-size: 20px;"></p>
+            <button id="restart-btn">再試一次</button>
+        </div>
+    </div>
+
+<script>
+window.onload = function() {
+    const cvs = document.getElementById('g'), ctx = cvs.getContext('2d');
+    
+    // --- 圖片加載處理 ---
+    const carImg = new Image();
+    carImg.src = 'car.png?' + new Date().getTime(); // 防止 GitHub 快取舊圖
+    
+    carImg.onload = () => {
+        document.getElementById('loading-msg').classList.add('hidden');
+        document.getElementById('start-btn').classList.remove('hidden');
+    };
+
+    carImg.onerror = () => {
+        document.getElementById('loading-msg').innerText = "圖片讀取失敗，將使用備用模型";
+        document.getElementById('start-btn').classList.remove('hidden');
+    };
+
+    let animId;
+    let state = {
+        active: false,
+        level: 1,
+        score: 0,
+        px: 200,
+        objects: [],
+        roadOff: 0,
+        keys: {}
+    };
+
+    const levels = {
+        1: { goal: 200,  speed: 7,  spawn: 0.02,  name: "新手訓練" },
+        2: { goal: 500,  speed: 10, spawn: 0.025, name: "荒野飆速" },
+        3: { goal: 1000, speed: 13, spawn: 0.03,  name: "都市穿梭" },
+        4: { goal: 1800, speed: 17, spawn: 0.035, name: "暗夜狂飆" },
+        5: { goal: 3500, speed: 22, spawn: 0.045, name: "活塞盃決賽" }
+    };
+
+    document.getElementById('start-btn').onclick = () => startNextLevel(1);
+    document.getElementById('restart-btn').onclick = () => location.reload();
+    window.onkeydown = e => state.keys[e.code] = true;
+    window.onkeyup = e => state.keys[e.code] = false;
+
+    function startNextLevel(lv) {
+        state.active = false;
+        cancelAnimationFrame(animId);
+        state.level = lv;
+        state.objects = [];
+        state.px = 200;
+        
+        document.getElementById('menu').classList.add('hidden');
+        const overlay = document.getElementById('countdown-overlay');
+        overlay.classList.remove('hidden');
+        document.getElementById('lv-name').innerText = levels[lv].name;
+
+        let timer = 3;
+        const countText = document.getElementById('count-text');
+        countText.innerText = timer;
+        
+        const timerId = setInterval(() => {
+            timer--;
+            if (timer > 0) countText.innerText = timer;
+            else if (timer === 0) countText.innerText = "GO!";
+            else {
+                clearInterval(timerId);
+                overlay.classList.add('hidden');
+                state.active = true;
+                update();
+            }
+        }, 1000);
+    }
+
+    function update() {
+        if(!state.active) return;
+        const cfg = levels[state.level];
+        
+        // 繪製背景
+        ctx.fillStyle = "#1a1a1a"; ctx.fillRect(0,0,400,600);
+        ctx.fillStyle = "#333"; ctx.fillRect(50,0,300,600);
+        state.roadOff = (state.roadOff + cfg.speed) % 100;
+        ctx.strokeStyle = "#f1c40f"; ctx.lineWidth = 4;
+        ctx.setLineDash([40, 60]); ctx.lineDashOffset = -state.roadOff;
+        ctx.beginPath(); ctx.moveTo(150,0); ctx.lineTo(150,600); ctx.moveTo(250,0); ctx.lineTo(250,600); ctx.stroke();
+        ctx.setLineDash([]);
+
+        // 控制
+        if(state.keys['ArrowLeft'] && state.px > 85) state.px -= (6 + state.level);
+        if(state.keys['ArrowRight'] && state.px < 315) state.px += (6 + state.level);
+
+        // --- 繪製主角 ---
+        if (carImg.complete && carImg.naturalWidth !== 0) {
+            // 繪製 car.png，稍微調整 y 軸與寬高確保視覺中心正確
+            ctx.drawImage(carImg, state.px - 30, 470, 60, 110);
+        } else {
+            // 備用渲染 (超真實紅色麥坤模型)
+            drawBackupMcQueen(state.px, 520);
+        }
+
+        // 生成障礙物
+        if(Math.random() < cfg.spawn && (state.objects.length === 0 || state.objects[state.objects.length-1].y > 220)) {
+            const isCar = Math.random() > 0.4;
+            state.objects.push({
+                x: [80, 180, 280][Math.floor(Math.random()*3)],
+                y: -120,
+                type: isCar ? 'car' : 'cone',
+                color: isCar ? `hsl(${Math.random()*360}, 60%, 45%)` : null
+            });
+        }
+
+        for(let i = state.objects.length - 1; i >= 0; i--) {
+            let o = state.objects[i];
+            o.y += cfg.speed;
+
+            if(o.type === 'car') {
+                drawRealEnemy(o.x, o.y, o.color);
+            } else {
+                drawRealCone(o.x, o.y);
+            }
+
+            // 碰撞判定
+            if(Math.abs(state.px - o.x) < 35 && Math.abs(515 - o.y) < 55) {
+                gameOver(false);
+                return;
+            }
+            if(o.y > 650) { state.objects.splice(i, 1); state.score += 10; }
+        }
+
+        document.getElementById('sc').innerText = state.score;
+        document.getElementById('lv').innerText = state.level;
+
+        if(state.score >= cfg.goal) {
+            if(state.level < 5) { startNextLevel(state.level + 1); return; }
+            else { gameOver(true); return; }
+        }
+        animId = requestAnimationFrame(update);
+    }
+
+    function drawRealEnemy(x, y, color) {
+        ctx.save();
+        ctx.fillStyle = "rgba(0,0,0,0.2)"; ctx.fillRect(x-22, y+5, 44, 70); // 陰影
+        let grad = ctx.createLinearGradient(x-20, y, x+20, y);
+        grad.addColorStop(0, color); grad.addColorStop(0.5, "#fff"); grad.addColorStop(1, color);
+        ctx.fillStyle = grad;
+        ctx.beginPath(); ctx.roundRect(x-20, y, 40, 65, 8); ctx.fill();
+        ctx.fillStyle = "#1a1a2e"; ctx.fillRect(x-15, y+10, 30, 15); // 窗
+        ctx.fillStyle = "#fff"; ctx.fillRect(x-18, y+2, 8, 4); ctx.fillRect(x+10, y+2, 8, 4); // 燈
+        ctx.restore();
+    }
+
+    function drawRealCone(x, y) {
+        ctx.save();
+        ctx.fillStyle = "#222"; ctx.fillRect(x-20, y+25, 40, 8); // 底座
+        let grad = ctx.createLinearGradient(x-15, y, x+15, y);
+        grad.addColorStop(0, "#ff4500"); grad.addColorStop(0.5, "#ff8c00"); grad.addColorStop(1, "#ff4500");
+        ctx.fillStyle = grad;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x+16, y+25); ctx.lineTo(x-16, y+25); ctx.fill();
+        ctx.fillStyle = "rgba(255,255,255,0.8)"; ctx.fillRect(x-8, y+10, 16, 6); // 反光
+        ctx.restore();
+    }
+
+    function drawBackupMcQueen(x, y) {
+        ctx.save();
+        ctx.fillStyle = "#e74c3c";
+        ctx.beginPath(); ctx.roundRect(x-25, y-40, 50, 80, 10); ctx.fill();
+        ctx.fillStyle = "#f1c40f"; ctx.font = "bold 20px Arial"; ctx.fillText("95", x-12, y+10);
+        ctx.restore();
+    }
+
+    function gameOver(isWin) {
+        state.active = false;
+        cancelAnimationFrame(animId);
+        document.getElementById('game-over').classList.remove('hidden');
+        document.getElementById('end-title').innerText = isWin ? "🏆 CHAMPION!" : "💥 CRASH!";
+        document.getElementById('final-stats').innerText = `SCORE: ${state.score} | LV: ${state.level}`;
+    }
+};
+</script>
+</body>
+</html>
